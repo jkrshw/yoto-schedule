@@ -5,44 +5,32 @@ import (
 	"fmt"
 	"log"
 	"net/url"
+	"os"
 
-	"golang.org/x/oauth2"
+	"github.com/joho/godotenv"
 	"golang.org/x/oauth2/clientcredentials"
 )
 
 func main() {
+	err := godotenv.Load()
+	if err != nil {
+		log.Fatal("Error loading .env file")
+	}
+
 	ctx := context.Background()
 	conf := &clientcredentials.Config{
-		ClientID:       "xxx",
-		ClientSecret:   "xxx",
+		ClientID:       os.Getenv("YOTO_CLIENT_ID"),
+		ClientSecret:   os.Getenv("YOTO_CLIENT_SECRET"),
 		Scopes:         []string{"family:devices:manage", "offline_access"},
 		TokenURL:       "https://login.yotoplay.com/oauth/token",
 		EndpointParams: url.Values{"audience": {"https://api.yotoplay.com"}},
 	}
 
-	// use PKCE to protect against CSRF attacks
-	// https://www.ietf.org/archive/id/draft-ietf-oauth-security-topics-22.html#name-countermeasures-6
-	verifier := oauth2.GenerateVerifier()
+	client := conf.Client(ctx)
 
-	// Redirect user to consent page to ask for permission
-	// for the scopes specified above.
-
-	url := conf.AuthCodeURL("state", oauth2.AccessTypeOffline, oauth2.S256ChallengeOption(verifier))
-	fmt.Printf("Visit the URL for the auth dialog: %v", url)
-
-	// Use the authorization code that is pushed to the redirect
-	// URL. Exchange will do the handshake to retrieve the
-	// initial access token. The HTTP Client returned by
-	// conf.Client will refresh the token as necessary.
-	var code string
-	if _, err := fmt.Scan(&code); err != nil {
-		log.Fatal(err)
-	}
-	tok, err := conf.Exchange(ctx, code, oauth2.VerifierOption(verifier))
+	resp, err := client.Get("https://api.yotoplay.com/device-v2/devices/mine")
 	if err != nil {
 		log.Fatal(err)
 	}
-
-	client := conf.Client(ctx, tok)
-	client.Get("...")
+	fmt.Println("Response status:", resp.Status)
 }
