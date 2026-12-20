@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"os"
@@ -21,20 +20,26 @@ func callback(ctx context.Context, conf *oauth2.Config, verifier string, w http.
 		log.Fatal(err)
 	}
 
-	client := conf.Client(ctx, tok)
+	client := newYotoClient(conf.Client(ctx, tok))
 
-	resp, err := client.Get("https://api.yotoplay.com/device-v2/devices/mine")
+	devices, err := client.getDevices()
 	if err != nil {
 		log.Fatal(err)
 	}
-	defer resp.Body.Close()
-	fmt.Println("Response status:", resp.Status)
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		fmt.Println("Error reading response body:", err)
-		return
+
+	for i, d := range devices.Devices {
+		fmt.Printf("Device %d: %s - %s\n", i, d.Name, d.DeviceId)
 	}
-	fmt.Println(string(body))
+
+	patch := map[string]interface{}{"dayTime": "09:00", "nightTime": "23:00"}
+
+	resp, err := client.patchDeviceConfigFields(device{DeviceId: "y2YFSzKyug5u3Zr1nvYdLwZO"}, patch)
+
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("Response: %s\n", resp.Status)
+
 	os.Exit(0)
 }
 
@@ -64,7 +69,7 @@ func main() {
 	// for the scopes specified above.
 	url := conf.AuthCodeURL("state", oauth2.AccessTypeOffline, oauth2.S256ChallengeOption(verifier),
 		oauth2.SetAuthURLParam("audience", "https://api.yotoplay.com"))
-	fmt.Printf("Visit the URL for the auth dialog: %v", url)
+	fmt.Printf("Visit the URL for the auth dialog: %v\n", url)
 
 	handler := func(w http.ResponseWriter, r *http.Request) {
 		callback(ctx, conf, verifier, w, r)
