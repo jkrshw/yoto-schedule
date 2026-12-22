@@ -20,7 +20,7 @@ func newYotoClient(client *http.Client) *yotoClient {
 }
 
 type devices struct {
-	Devices []device `json:"device"`
+	Devices []device `json:"devices"`
 }
 
 type device struct {
