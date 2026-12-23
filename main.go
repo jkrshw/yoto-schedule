@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"embed"
 	"encoding/gob"
 	"fmt"
@@ -9,12 +10,15 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-contrib/sessions/cookie"
 	"github.com/gin-gonic/gin"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/joho/godotenv"
+	_ "github.com/lib/pq"
 	"github.com/patrickmn/go-cache"
 	"golang.org/x/oauth2"
 )
@@ -24,9 +28,9 @@ var (
 	clientSecret    = os.Getenv("YOTO_CLIENT_SECRET")
 	redirectURL     = "http://localhost:8080/callback"
 	cookieSecretKey = []byte(os.Getenv("COOKIE_SECRET_KEY"))
-)
 
-var (
+	db *sql.DB
+
 	// Cache for storing state
 	stateCache = cache.New(10*time.Minute, 20*time.Minute)
 
@@ -53,6 +57,28 @@ func main() {
 
 	oauth2Config.ClientID = os.Getenv("YOTO_CLIENT_ID")
 	cookieSecretKey = []byte(os.Getenv("COOKIE_SECRET_KEY"))
+
+	dbHost := os.Getenv("DB_HOST")
+	dbPort := os.Getenv("DB_PORT")
+	dbPortNum, _ := strconv.Atoi(dbPort)
+	dbUser := os.Getenv("DB_USER")
+	dbPassword := os.Getenv("DB_PASSWORD")
+	dbName := os.Getenv("DB_NAME")
+
+	psqlInfo := fmt.Sprintf("host=%s port=%d user=%s "+
+		"password=%s dbname=%s sslmode=disable",
+		dbHost, dbPortNum, dbUser, dbPassword, dbName)
+
+	db, err = sql.Open("postgres", psqlInfo)
+	if err != nil {
+		panic(err)
+	}
+	defer db.Close()
+
+	err = db.Ping()
+	if err != nil {
+		panic(err)
+	}
 
 	r := gin.Default()
 
@@ -119,8 +145,68 @@ func main() {
 			return
 		}
 
+		accessToken, _, err := jwt.NewParser().ParseUnverified(token.AccessToken, jwt.MapClaims{})
+		if err != nil {
+			log.Fatal(err)
+		}
+
+		sub, err := accessToken.Claims.GetSubject()
+		if err != nil {
+			log.Fatal(err)
+		}
+
+		tx, err := db.Begin()
+		if err != nil {
+			log.Fatal(err)
+		}
+
+		row := tx.QueryRow(`
+		SELECT id
+		FROM yoto_user 
+		WHERE yoto_sub = $1
+		`, sub)
+
+		var userId int
+		err = row.Scan(&userId)
+		if err != nil {
+			if err == sql.ErrNoRows {
+				row := tx.QueryRow(`
+					INSERT INTO yoto_user (yoto_sub)
+					VALUES ($1)
+					RETURNING id
+					`, sub)
+
+				err = row.Scan(&userId)
+				if err != nil {
+					tx.Rollback()
+					log.Fatal(err)
+				}
+			} else {
+				log.Fatal(err)
+			}
+		}
+
+		_, err = tx.Query(`
+					INSERT INTO user_token (refresh_token, user_id)
+					VALUES ($1, $2)
+					ON CONFLICT (user_id)
+					DO UPDATE SET
+					  refresh_token = $1
+					`, token.RefreshToken, userId)
+
+		if err != nil {
+			tx.Rollback()
+			log.Fatal(err)
+		}
+
+		err = tx.Commit()
+		if err != nil {
+			log.Fatal(err)
+		}
+
 		session := sessions.Default(c)
 		session.Set("token", token)
+		session.Set("userId", userId)
 		session.Save()
 
 		// Display user information on success page
